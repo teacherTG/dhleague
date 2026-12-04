@@ -420,7 +420,7 @@
         getStandingsData: ['GET', 'grade', 'group'],
         getRefereeSchedule: ['GET', 'grade'],
         getClassRoster: ['GET', 'grade', 'classNum'],
-        getMatchResultDetails: ['GET', 'grade', 'group', 'date', 'sport'],
+        getMatchResultDetails: ['GET', 'grade', 'group', 'date', 'sport', 'teamA', 'teamB'],
         verifyTeacher: ['POST'],
         uploadRefereeScheduleFile: ['POST', 'fileData'],
         saveRefereeScheduleRow: ['POST', 'rowIdx', 'rowData'],
@@ -428,7 +428,7 @@
         saveClassRoster: ['POST', 'grade', 'classNum', 'sport', 'rosterData'],
         saveDetailedMatchResult: ['POST', 'grade', 'matchData'],
         saveMatchAttendance: ['POST', 'grade', 'matchData'],
-        resetMatchResult: ['POST', 'grade', 'group', 'date', 'sport'],
+        resetMatchResult: ['POST', 'grade', 'group', 'date', 'sport', 'teamA', 'teamB'],
         updateMatchDate: ['POST', 'grade', 'rowIdx', 'newDate'],
         deleteScheduleRow: ['POST', 'grade', 'rowIdx'],
         uploadScheduleFile: ['POST', 'grade', 'group', 'fileData']
@@ -925,7 +925,7 @@
             document.getElementById('warnInputB').value = 0;
           }
           new bootstrap.Modal(document.getElementById('scoreModal')).show();
-        }).getMatchResultDetails(currentGrade, group, date, sport);
+        }).getMatchResultDetails(currentGrade, group, date, sport, teamA, teamB);
       }
 
       // STREAMING_CHUNK:분리된 출전 선수 등록 모달 로직...
@@ -948,7 +948,7 @@
           loadClassSubTeamRosters('attRosterContainerB', classNumB, teamB, sport, savedPlayers);
 
           new bootstrap.Modal(document.getElementById('attendanceModal')).show();
-        }).getMatchResultDetails(currentGrade, group, date, sport);
+        }).getMatchResultDetails(currentGrade, group, date, sport, teamA, teamB);
       }
 
       function loadClassSubTeamRosters(containerId, classNum, teamName, sport, savedPlayers) {
@@ -1160,7 +1160,7 @@
               bootstrap.Modal.getInstance(document.getElementById('scoreModal')).hide();
               loadGradeData(currentGrade);
             }
-          }).resetMatchResult(currentGrade, currentMatchModal.group, currentMatchModal.date, currentMatchModal.sport);
+          }).resetMatchResult(currentGrade, currentMatchModal.group, currentMatchModal.date, currentMatchModal.sport, currentMatchModal.teamA, currentMatchModal.teamB);
         }
       }
 
