@@ -439,6 +439,7 @@
         banner.textContent = error.message || String(error);
         banner.classList.remove('d-none');
         console.error(error);
+        alert('⚠️ ' + (error.message || String(error)));
       }
 
       async function callApi(action, args = [], password = teacherPassword) {

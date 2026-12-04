@@ -29,9 +29,14 @@ function doGet(e) {
 // ★ 같은 날짜 경기 구분용 공통 함수 ★
 // 경기를 [조 + 날짜 + 종목 + 두 팀]으로 구분합니다. (팀 순서가 바뀌어도 같은 경기로 인정)
 // 팀 이름이 전달되지 않으면 예전처럼 [조 + 날짜 + 종목]만으로 찾습니다.
+// 날짜는 항상 '구글시트의 시간대'로 맞춰서 비교 (스크립트 시간대와 달라 하루씩 밀리는 문제 방지)
+function tz_() {
+  return SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || Session.getScriptTimeZone();
+}
+
 function normDate_(value) {
   return value instanceof Date
-    ? Utilities.formatDate(value, Session.getScriptTimeZone(), "yyyy-MM-dd")
+    ? Utilities.formatDate(value, tz_(), "yyyy-MM-dd")
     : String(value).trim();
 }
 
@@ -63,7 +68,7 @@ function getSchedule(grade, groupParam) {
       result.push({
         rowIdx: i + 1,
         group: group,
-        date: data[i][1] ? (data[i][1] instanceof Date ? Utilities.formatDate(data[i][1], Session.getScriptTimeZone(), "yyyy-MM-dd") : String(data[i][1])) : '',
+        date: data[i][1] ? (data[i][1] instanceof Date ? Utilities.formatDate(data[i][1], tz_(), "yyyy-MM-dd") : String(data[i][1])) : '',
         match1: data[i][2] || '',
         match2: data[i][3] || '',
         location: data[i][4] || '강당',
@@ -147,7 +152,7 @@ function uploadScheduleFile(grade, targetGroup, base64Data) {
     for (var i = 0; i < sheetData.length; i++) {
       var row = sheetData[i];
       if (row[0] && row[0] !== '일자' && String(row[0]).indexOf('대진표') === -1) {
-        var dateStr = row[0] instanceof Date ? Utilities.formatDate(row[0], Session.getScriptTimeZone(), "yyyy-MM-dd") : row[0];
+        var dateStr = row[0] instanceof Date ? Utilities.formatDate(row[0], tz_(), "yyyy-MM-dd") : row[0];
         sheet.appendRow([targetGroup, dateStr, row[1] || '', row[2] || '', row[3] || '강당', row[4] || '']);
       }
     }
@@ -362,7 +367,7 @@ function saveDetailedMatchResult(grade, matchData) {
     }
 
     var groupVal = String(matchData.group || 'A').trim();
-    var dateVal = matchData.date ? String(matchData.date).trim() : Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd");
+    var dateVal = matchData.date ? String(matchData.date).trim() : Utilities.formatDate(new Date(), tz_(), "yyyy-MM-dd");
     var sportVal = String(matchData.sport || '넷볼').trim();
     var teamAVal = String(matchData.teamA || '1반').trim();
     var teamBVal = String(matchData.teamB || '2반').trim();
@@ -535,7 +540,7 @@ function getRefereeSchedule(gradeParam) {
 
     for (var s = 1; s < schedData.length; s++) {
       var grp = String(schedData[s][0] || 'A').trim();
-      var dStr = schedData[s][1] ? (schedData[s][1] instanceof Date ? Utilities.formatDate(schedData[s][1], Session.getScriptTimeZone(), "yyyy-MM-dd") : String(schedData[s][1]).trim()) : '';
+      var dStr = schedData[s][1] ? (schedData[s][1] instanceof Date ? Utilities.formatDate(schedData[s][1], tz_(), "yyyy-MM-dd") : String(schedData[s][1]).trim()) : '';
       var m1 = String(schedData[s][2] || '').trim();
       var m2 = String(schedData[s][3] || '').trim();
 
@@ -551,7 +556,7 @@ function getRefereeSchedule(gradeParam) {
   for (var i = 1; i < refData.length; i++) {
     var rowGrade = String(refData[i][0] || '2');
     if (rowGrade === targetGrade) {
-      var dateStr = refData[i][1] ? (refData[i][1] instanceof Date ? Utilities.formatDate(refData[i][1], Session.getScriptTimeZone(), "yyyy-MM-dd") : String(refData[i][1])) : '';
+      var dateStr = refData[i][1] ? (refData[i][1] instanceof Date ? Utilities.formatDate(refData[i][1], tz_(), "yyyy-MM-dd") : String(refData[i][1])) : '';
       var sportStr = String(refData[i][3] || '').trim();
       var matchStr = String(refData[i][4] || '').trim();
 
@@ -685,7 +690,7 @@ function uploadRefereeScheduleFile(base64Data) {
       var rawDate = row[0];
       if (rawDate !== "" && rawDate !== null && rawDate !== undefined) {
         if (rawDate instanceof Date) {
-          lastDate = Utilities.formatDate(rawDate, Session.getScriptTimeZone(), "yyyy-MM-dd");
+          lastDate = Utilities.formatDate(rawDate, tz_(), "yyyy-MM-dd");
         } else {
           lastDate = String(rawDate).trim();
         }
