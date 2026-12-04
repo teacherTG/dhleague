@@ -901,6 +901,14 @@
       }
 
       // STREAMING_CHUNK:분리된 점수 결과 입력 모달...
+      // 같은 날짜·종목 경기가 여러 개일 때 다른 경기 기록을 불러오지 않도록 팀 이름까지 확인합니다.
+      function isSameMatchTeams(data, teamA, teamB) {
+        if (!data || !data.teamA || !data.teamB) return true;
+        const a = String(data.teamA).trim(), b = String(data.teamB).trim();
+        const x = String(teamA).trim(), y = String(teamB).trim();
+        return (a === x && b === y) || (a === y && b === x);
+      }
+
       function openScoreModal(group, date, sport, matchStr) {
         let teams = matchStr.split('vs').map(t => t.trim());
         let teamA = teams[0] || 'A팀';
@@ -913,6 +921,7 @@
         document.getElementById('scoreLabelTeamB').innerText = "[" + group + "조] " + teamB;
 
         api.withSuccessHandler(function(existingData) {
+          if (!isSameMatchTeams(existingData, teamA, teamB)) existingData = null;
           if (existingData) {
             document.getElementById('scoreInputA').value = existingData.scoreA !== "" ? existingData.scoreA : 0;
             document.getElementById('scoreInputB').value = existingData.scoreB !== "" ? existingData.scoreB : 0;
@@ -943,6 +952,7 @@
         document.getElementById('attHeaderB').innerText = teamB + " (" + sport + ")";
 
         api.withSuccessHandler(function(existingData) {
+          if (!isSameMatchTeams(existingData, teamA, teamB)) existingData = null;
           let savedPlayers = existingData ? existingData.playerDetails : [];
           loadClassSubTeamRosters('attRosterContainerA', classNumA, teamA, sport, savedPlayers);
           loadClassSubTeamRosters('attRosterContainerB', classNumB, teamB, sport, savedPlayers);
