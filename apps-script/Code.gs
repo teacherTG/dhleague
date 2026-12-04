@@ -1,4 +1,9 @@
 function doGet(e) {
+  // GitHub 화면(https://teachertg.github.io/dhleague/)에서 오는 데이터 요청
+  if (e && e.parameter && e.parameter.action) {
+    return handleApiRequest_(e.parameter, false);
+  }
+
   // 웹앱 주소 뒤에 ?page=netball 을 붙이면 넷볼 전광판을 띄움
   var page = e.parameter.page;
 
@@ -63,7 +68,36 @@ function getSchedule(grade, groupParam) {
       });
     }
   }
+
+  // 경기별 결과(점수) 붙이기: 같은 날짜라도 팀 이름으로 구분
+  var resSheet = ss.getSheetByName(grade + "학년_경기결과");
+  var resData = resSheet ? resSheet.getDataRange().getValues() : [];
+  var s1 = String(grade) === '2' ? '얼티미트' : '풋살';
+  var s2 = String(grade) === '2' ? '빅발리볼' : '넷볼';
+  result.forEach(function(row) {
+    row.result1 = findScore_(resData, row.group, row.date, s1, row.match1);
+    row.result2 = findScore_(resData, row.group, row.date, s2, row.match2);
+  });
   return result;
+}
+
+function findScore_(resData, group, date, sport, matchStr) {
+  var teams = String(matchStr || '').split('vs').map(function(t) { return t.trim(); });
+  if (!date || teams.length < 2 || !teams[0] || !teams[1]) return null;
+  for (var i = 1; i < resData.length; i++) {
+    if (isSameMatch_(resData[i], group, date, sport, teams[0], teams[1]) && hasScore_(resData[i])) {
+      var swapped = String(resData[i][3]).trim() !== teams[0];
+      return {
+        scoreA: swapped ? resData[i][6] : resData[i][5],
+        scoreB: swapped ? resData[i][5] : resData[i][6]
+      };
+    }
+  }
+  return null;
+}
+
+function hasScore_(row) {
+  return row[5] !== '' && row[5] !== null && row[6] !== '' && row[6] !== null;
 }
 
 // 2. 대진표 날짜 수정 및 삭제
@@ -212,17 +246,18 @@ function saveMatchAttendance(grade, matchData) {
 
     var resData = resSheet.getDataRange().getValues();
     var existingRow = -1;
-    var currentScoreA = 0, currentScoreB = 0, currentWarnA = 0, currentWarnB = 0;
+    // 출전명단만 저장한 경기는 점수를 비워 둬서 순위표에 0:0 무승부로 잡히지 않게 함
+    var currentScoreA = '', currentScoreB = '', currentWarnA = '', currentWarnB = '';
 
     for (var i = 1; i < resData.length; i++) {
       if (isSameMatch_(resData[i], matchData.group, matchData.date, matchData.sport, matchData.teamA, matchData.teamB)) {
         existingRow = i + 1;
         // 팀 순서가 반대로 저장돼 있으면 점수/경고도 맞춰서 뒤집기
         var swapped = String(resData[i][3]).trim() !== String(matchData.teamA).trim();
-        currentScoreA = (swapped ? resData[i][6] : resData[i][5]) || 0;
-        currentScoreB = (swapped ? resData[i][5] : resData[i][6]) || 0;
-        currentWarnA = (swapped ? resData[i][8] : resData[i][7]) || 0;
-        currentWarnB = (swapped ? resData[i][7] : resData[i][8]) || 0;
+        currentScoreA = swapped ? resData[i][6] : resData[i][5];
+        currentScoreB = swapped ? resData[i][5] : resData[i][6];
+        currentWarnA = swapped ? resData[i][8] : resData[i][7];
+        currentWarnB = swapped ? resData[i][7] : resData[i][8];
         break;
       }
     }
@@ -402,6 +437,7 @@ function updateStandings(grade) {
     var teamA = String(data[i][3] || '').trim();
     var teamB = String(data[i][4] || '').trim();
     if (!teamA || !teamB) continue;
+    if (!hasScore_(data[i])) continue;
 
     var scoreA = parseInt(data[i][5]) || 0;
     var scoreB = parseInt(data[i][6]) || 0;
@@ -714,6 +750,11 @@ function doPost(e) {
   try {
     var requestData = JSON.parse(e.postData.contents);
 
+    // GitHub 화면에서 오는 요청 (저장은 교사 비밀번호 필요)
+    if (requestData.action && requestData.action !== 'saveScore') {
+      return handleApiRequest_(requestData, true);
+    }
+
     if (requestData.action === 'saveScore') {
       // 점수판에서 보낸 데이터를 스프레드시트에 저장하는 기존 함수 호출
       var result = saveDetailedMatchResult(requestData.grade, requestData.matchData);
@@ -728,4 +769,109 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify({success: false, message: "에러 발생: " + error.toString()}))
       .setMimeType(ContentService.MimeType.JSON);
   }
+}
+
+// ============================================================
+// ★ GitHub 화면(https://teachertg.github.io/dhleague/) 연동용 API ★
+// 교사 비밀번호는 코드에 적지 않고 [프로젝트 설정 → 스크립트 속성]에
+// 이름 TEACHER_PASSWORD 로 저장합니다. (GitHub에 코드가 공개되어 있기 때문)
+// ============================================================
+var API_ROUTES_ = {
+  // 요청 이름: [교사 비밀번호 필요 여부, 실행할 함수]
+  getSchedule:               [false, function(p) { return getSchedule(p.grade, p.group); }],
+  getStandingsData:          [false, function(p) { return getStandingsData(p.grade, p.group); }],
+  getRefereeSchedule:        [false, function(p) { return getRefereeSchedule(p.grade); }],
+  getClassRoster:            [false, function(p) { return getClassRoster(p.grade, p.classNum); }],
+  getMatchResultDetails:     [false, function(p) { return getMatchResultDetails(p.grade, p.group, p.date, p.sport, p.teamA, p.teamB); }],
+  verifyTeacher:             [true,  function(p) { return { success: true, message: "인증되었습니다." }; }],
+  uploadRefereeScheduleFile: [true,  function(p) { return uploadRefereeScheduleFile(p.fileData); }],
+  saveRefereeScheduleRow:    [true,  function(p) { return saveRefereeScheduleRow(p.rowIdx, p.rowData); }],
+  deleteRefereeScheduleRow:  [true,  function(p) { return deleteRefereeScheduleRow(p.rowIdx); }],
+  saveClassRoster:           [true,  function(p) { return saveClassRoster(p.grade, p.classNum, p.sport, p.rosterData); }],
+  saveDetailedMatchResult:   [true,  function(p) { return saveDetailedMatchResult(p.grade, p.matchData); }],
+  saveMatchAttendance:       [true,  function(p) { return saveMatchAttendance(p.grade, p.matchData); }],
+  resetMatchResult:          [true,  function(p) { return resetMatchResult(p.grade, p.group, p.date, p.sport, p.teamA, p.teamB); }],
+  updateMatchDate:           [true,  function(p) { return updateMatchDate(p.grade, p.rowIdx, p.newDate); }],
+  deleteScheduleRow:         [true,  function(p) { return deleteScheduleRow(p.grade, p.rowIdx); }],
+  uploadScheduleFile:        [true,  function(p) { return uploadScheduleFile(p.grade, p.group, p.fileData); }]
+};
+
+function handleApiRequest_(params, isPost) {
+  var result;
+  try {
+    var route = API_ROUTES_[params.action];
+    if (!route) throw new Error("지원하지 않는 요청입니다: " + params.action);
+    var lock = null;
+    if (route[0]) {
+      if (!isPost) throw new Error("잘못된 요청 방식입니다.");
+      var saved = PropertiesService.getScriptProperties().getProperty('TEACHER_PASSWORD');
+      if (!saved) throw new Error("Apps Script [프로젝트 설정 → 스크립트 속성]에 TEACHER_PASSWORD를 먼저 저장해 주세요.");
+      if (String(params.password || '') !== String(saved)) throw new Error("교사 비밀번호가 올바르지 않습니다.");
+      lock = LockService.getScriptLock();
+      lock.waitLock(30000);
+    }
+    try { result = route[1](params); }
+    finally { if (lock) lock.releaseLock(); }
+  } catch (err) {
+    result = { success: false, error: err.message || String(err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(result === undefined ? null : result))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// 순위표: 조별로 { 종목명: [순위...], '종합': [순위...] } 형태로 계산
+function getStandingsData(grade, group) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(grade + "학년_경기결과");
+  if (!sheet) return {};
+  var data = sheet.getDataRange().getValues();
+  var targetGroup = String(group || 'A').trim().toUpperCase();
+  var sportOrder = String(grade) === '2' ? ['얼티미트', '빅발리볼'] : ['풋살', '넷볼'];
+  var bySport = {};
+  var total = {};
+
+  function add(table, team, gf, ga, warn) {
+    if (!table[team]) table[team] = { team: team, played: 0, win: 0, draw: 0, loss: 0, gf: 0, ga: 0, warnings: 0, basePts: 0 };
+    var t = table[team];
+    t.played++; t.gf += gf; t.ga += ga; t.warnings += warn;
+    if (gf > ga) { t.win++; t.basePts += 3; }
+    else if (gf < ga) { t.loss++; }
+    else { t.draw++; t.basePts += 1; }
+  }
+
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0] || 'A').trim().toUpperCase() !== targetGroup) continue;
+    var sport = String(data[i][2] || '').trim();
+    var teamA = String(data[i][3] || '').trim();
+    var teamB = String(data[i][4] || '').trim();
+    if (!sport || !teamA || !teamB || !hasScore_(data[i])) continue;
+    var sA = parseInt(data[i][5]) || 0, sB = parseInt(data[i][6]) || 0;
+    var wA = parseInt(data[i][7]) || 0, wB = parseInt(data[i][8]) || 0;
+    if (!bySport[sport]) bySport[sport] = {};
+    add(bySport[sport], teamA, sA, sB, wA);
+    add(bySport[sport], teamB, sB, sA, wB);
+    add(total, teamA, sA, sB, wA);
+    add(total, teamB, sB, sA, wB);
+  }
+
+  function rank(table) {
+    return Object.keys(table).map(function(k) {
+      var t = table[k];
+      t.gd = t.gf - t.ga;
+      t.deduction = Math.floor(t.warnings / 5);
+      t.pts = t.basePts - t.deduction;
+      return t;
+    }).sort(function(a, b) {
+      if (b.pts !== a.pts) return b.pts - a.pts;
+      if (b.gd !== a.gd) return b.gd - a.gd;
+      return b.gf - a.gf;
+    }).map(function(t, idx) { t.rank = idx + 1; return t; });
+  }
+
+  var out = {};
+  var sports = sportOrder.filter(function(s) { return bySport[s]; })
+    .concat(Object.keys(bySport).filter(function(s) { return sportOrder.indexOf(s) === -1; }));
+  sports.forEach(function(s) { out[s] = rank(bySport[s]); });
+  if (sports.length > 0) out['종합'] = rank(total);
+  return out;
 }
