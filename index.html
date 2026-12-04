@@ -420,7 +420,7 @@
         getStandingsData: ['GET', 'grade', 'group'],
         getRefereeSchedule: ['GET', 'grade'],
         getClassRoster: ['GET', 'grade', 'classNum'],
-        getMatchResultDetails: ['GET', 'grade', 'group', 'date', 'sport', 'teamA', 'teamB'],
+        getMatchResultDetails: ['GET', 'grade', 'group', 'date', 'sport', 'teamA', 'teamB', 'matchId'],
         verifyTeacher: ['POST'],
         uploadRefereeScheduleFile: ['POST', 'fileData'],
         saveRefereeScheduleRow: ['POST', 'rowIdx', 'rowData'],
@@ -428,7 +428,7 @@
         saveClassRoster: ['POST', 'grade', 'classNum', 'sport', 'rosterData'],
         saveDetailedMatchResult: ['POST', 'grade', 'matchData'],
         saveMatchAttendance: ['POST', 'grade', 'matchData'],
-        resetMatchResult: ['POST', 'grade', 'group', 'date', 'sport', 'teamA', 'teamB'],
+        resetMatchResult: ['POST', 'grade', 'group', 'date', 'sport', 'teamA', 'teamB', 'matchId'],
         updateMatchDate: ['POST', 'grade', 'rowIdx', 'newDate'],
         deleteScheduleRow: ['POST', 'grade', 'rowIdx'],
         uploadScheduleFile: ['POST', 'grade', 'group', 'fileData']
@@ -614,16 +614,16 @@
               <span class="badge bg-info text-dark mb-1" style="font-size: 15px;">${row.match1}</span><br>
               ${row.result1 ? `<div class="small fw-bold mb-1">결과 ${row.result1.scoreA} : ${row.result1.scoreB}</div>` : ''}
               <div class="teacher-only ${isTeacher ? '' : 'd-none'} d-flex flex-column gap-1 mt-1 px-1">
-                <button class="btn btn-xs btn-outline-secondary fw-bold shadow-sm py-1" ${disabled} onclick="openAttendanceModal('${row.group}', '${row.date}', '${s1}', '${row.match1}')">👥 출전선수등록</button>
-                <button class="btn btn-xs btn-outline-primary fw-bold shadow-sm py-1" ${disabled} onclick="openScoreModal('${row.group}', '${row.date}', '${s1}', '${row.match1}')">📝 ${s1} 결과입력</button>
+                <button class="btn btn-xs btn-outline-secondary fw-bold shadow-sm py-1" ${disabled} onclick="openAttendanceModal('${row.group}', '${row.date}', '${s1}', '${row.match1}', '${row.matchId1 || ''}')">👥 출전선수등록</button>
+                <button class="btn btn-xs btn-outline-primary fw-bold shadow-sm py-1" ${disabled} onclick="openScoreModal('${row.group}', '${row.date}', '${s1}', '${row.match1}', '${row.matchId1 || ''}')">📝 ${s1} 결과입력</button>
               </div>
             </td>
             <td>
               <span class="badge bg-warning text-dark mb-1" style="font-size: 15px;">${row.match2}</span><br>
               ${row.result2 ? `<div class="small fw-bold mb-1">결과 ${row.result2.scoreA} : ${row.result2.scoreB}</div>` : ''}
               <div class="teacher-only ${isTeacher ? '' : 'd-none'} d-flex flex-column gap-1 mt-1 px-1">
-                <button class="btn btn-xs btn-outline-secondary fw-bold shadow-sm py-1" ${disabled} onclick="openAttendanceModal('${row.group}', '${row.date}', '${s2}', '${row.match2}')">👥 출전선수등록</button>
-                <button class="btn btn-xs btn-outline-danger fw-bold shadow-sm py-1" ${disabled} onclick="openScoreModal('${row.group}', '${row.date}', '${s2}', '${row.match2}')">📝 ${s2} 결과입력</button>
+                <button class="btn btn-xs btn-outline-secondary fw-bold shadow-sm py-1" ${disabled} onclick="openAttendanceModal('${row.group}', '${row.date}', '${s2}', '${row.match2}', '${row.matchId2 || ''}')">👥 출전선수등록</button>
+                <button class="btn btn-xs btn-outline-danger fw-bold shadow-sm py-1" ${disabled} onclick="openScoreModal('${row.group}', '${row.date}', '${s2}', '${row.match2}', '${row.matchId2 || ''}')">📝 ${s2} 결과입력</button>
               </div>
             </td>
             <td>${row.location || '-'}</td>
@@ -910,12 +910,12 @@
         return (a === x && b === y) || (a === y && b === x);
       }
 
-      function openScoreModal(group, date, sport, matchStr) {
-        let teams = matchStr.split('vs').map(t => t.trim());
+      function openScoreModal(group, date, sport, matchStr, matchId) {
+        let teams = matchStr.split(/vs/i).map(t => t.trim());
         let teamA = teams[0] || 'A팀';
         let teamB = teams[1] || 'B팀';
 
-        currentMatchModal = { group: group, date: date, sport: sport, teamA: teamA, teamB: teamB };
+        currentMatchModal = { group: group, date: date, sport: sport, teamA: teamA, teamB: teamB, matchId: matchId || '' };
 
         document.getElementById('scoreSportBadge').innerText = sport;
         document.getElementById('scoreLabelTeamA').innerText = "[" + group + "조] " + teamA;
@@ -935,18 +935,18 @@
             document.getElementById('warnInputB').value = 0;
           }
           new bootstrap.Modal(document.getElementById('scoreModal')).show();
-        }).getMatchResultDetails(currentGrade, group, date, sport, teamA, teamB);
+        }).getMatchResultDetails(currentGrade, group, date, sport, teamA, teamB, matchId || '');
       }
 
       // STREAMING_CHUNK:분리된 출전 선수 등록 모달 로직...
-      function openAttendanceModal(group, date, sport, matchStr) {
-        let teams = matchStr.split('vs').map(t => t.trim());
+      function openAttendanceModal(group, date, sport, matchStr, matchId) {
+        let teams = matchStr.split(/vs/i).map(t => t.trim());
         let teamA = teams[0] || 'A팀';
         let teamB = teams[1] || 'B팀';
         let classNumA = teamA.replace(/[^0-9]/g, '');
         let classNumB = teamB.replace(/[^0-9]/g, '');
 
-        currentMatchModal = { group: group, date: date, sport: sport, teamA: teamA, teamB: teamB, classA: classNumA, classB: classNumB };
+        currentMatchModal = { group: group, date: date, sport: sport, teamA: teamA, teamB: teamB, matchId: matchId || '', classA: classNumA, classB: classNumB };
 
         document.getElementById('attSportBadge').innerText = sport;
         document.getElementById('attHeaderA').innerText = teamA + " (" + sport + ")";
@@ -959,7 +959,7 @@
           loadClassSubTeamRosters('attRosterContainerB', classNumB, teamB, sport, savedPlayers);
 
           new bootstrap.Modal(document.getElementById('attendanceModal')).show();
-        }).getMatchResultDetails(currentGrade, group, date, sport, teamA, teamB);
+        }).getMatchResultDetails(currentGrade, group, date, sport, teamA, teamB, matchId || '');
       }
 
       function loadClassSubTeamRosters(containerId, classNum, teamName, sport, savedPlayers) {
@@ -1111,6 +1111,7 @@
           sport: currentMatchModal.sport,
           teamA: currentMatchModal.teamA,
           teamB: currentMatchModal.teamB,
+          matchId: currentMatchModal.matchId,
           scoreA: parseInt(document.getElementById('scoreInputA').value) || 0,
           scoreB: parseInt(document.getElementById('scoreInputB').value) || 0,
           teamA_warnings: parseInt(document.getElementById('warnInputA').value) || 0,
@@ -1152,6 +1153,7 @@
           sport: currentMatchModal.sport,
           teamA: currentMatchModal.teamA,
           teamB: currentMatchModal.teamB,
+          matchId: currentMatchModal.matchId,
           playerDetails: playerDetails
         };
 
@@ -1171,7 +1173,7 @@
               bootstrap.Modal.getInstance(document.getElementById('scoreModal')).hide();
               loadGradeData(currentGrade);
             }
-          }).resetMatchResult(currentGrade, currentMatchModal.group, currentMatchModal.date, currentMatchModal.sport, currentMatchModal.teamA, currentMatchModal.teamB);
+          }).resetMatchResult(currentGrade, currentMatchModal.group, currentMatchModal.date, currentMatchModal.sport, currentMatchModal.teamA, currentMatchModal.teamB, currentMatchModal.matchId);
         }
       }
 

@@ -40,6 +40,84 @@ function normDate_(value) {
     : String(value).trim();
 }
 
+// ★ 경기ID ★
+// 같은 날짜에 같은 종목·같은 팀 경기가 여러 개 있어도 서로 섞이지 않도록
+// 경기일정 시트의 각 행에 고유한 '경기ID'를 붙이고, 결과/출전명단도 이 ID로 찾습니다.
+// (풋살·얼티미트 경기는 "ID-1", 넷볼·빅발리볼 경기는 "ID-2")
+var MATCH_ID_HEADER_ = '경기ID';
+
+// 시트 1행에서 '경기ID' 칸 위치(0부터)를 찾습니다. create가 true면 없을 때 맨 뒤에 만듭니다.
+function idCol_(sheet, create) {
+  var lastCol = Math.max(sheet.getLastColumn(), 1);
+  var header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  for (var c = 0; c < header.length; c++) {
+    if (String(header[c]).trim() === MATCH_ID_HEADER_) return c;
+  }
+  if (!create) return -1;
+  if (lastCol + 1 > sheet.getMaxColumns()) sheet.insertColumnAfter(sheet.getMaxColumns());
+  sheet.getRange(1, lastCol + 1).setValue(MATCH_ID_HEADER_);
+  return lastCol;
+}
+
+function newMatchId_() {
+  return Utilities.getUuid().replace(/-/g, '').substring(0, 10);
+}
+
+// 경기 행 찾기: 경기ID가 같은 행을 먼저 찾고, 없으면 ID가 비어 있는 예전 기록을 [조+날짜+종목+팀]으로 찾습니다.
+function findMatchRow_(data, idc, group, date, sport, teamA, teamB, matchId) {
+  var id = String(matchId || '').trim();
+  if (id && idc >= 0) {
+    for (var i = 1; i < data.length; i++) {
+      if (String(data[i][idc] || '').trim() === id) return i;
+    }
+  }
+  for (var j = 1; j < data.length; j++) {
+    if (id && idc >= 0 && String(data[j][idc] || '').trim()) continue; // 다른 경기의 기록
+    if (isSameMatch_(data[j], group, date, sport, teamA, teamB)) return j;
+  }
+  return -1;
+}
+
+// 기존 행 값을 유지한 채 앞쪽 칸과 경기ID 칸만 바꾼 행을 만듭니다.
+function buildRow_(existing, values, idc, matchId) {
+  var row = existing ? existing.slice() : [];
+  var width = Math.max(row.length, values.length, idc + 1);
+  while (row.length < width) row.push('');
+  for (var k = 0; k < values.length; k++) row[k] = values[k];
+  if (idc >= 0 && matchId) row[idc] = String(matchId).trim();
+  return row;
+}
+
+function writeRow_(sheet, rowIndex0, row) {
+  if (rowIndex0 > -1) {
+    sheet.getRange(rowIndex0 + 1, 1, 1, row.length).setValues([row]);
+  } else {
+    sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  }
+}
+
+// 경기일정 시트에서 경기ID가 비어 있는 행에 새 ID를 채웁니다.
+function ensureScheduleIds_(sheet) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var idc = idCol_(sheet, true);
+    var data = sheet.getDataRange().getValues();
+    var changed = false;
+    var ids = [];
+    for (var i = 1; i < data.length; i++) {
+      var cur = String(data[i][idc] || '').trim();
+      var hasContent = data[i].slice(0, 6).some(function(v) { return String(v).trim() !== ''; });
+      if (!cur && hasContent) { cur = newMatchId_(); changed = true; }
+      ids.push([cur]);
+    }
+    if (changed) sheet.getRange(2, idc + 1, ids.length, 1).setValues(ids);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function isSameMatch_(row, group, date, sport, teamA, teamB) {
   if (String(row[0]).trim() !== String(group).trim()) return false;
   if (normDate_(row[1]) !== String(date).trim()) return false;
@@ -61,12 +139,24 @@ function getSchedule(grade, groupParam) {
   var data = sheet.getDataRange().getValues();
   if (data.length < 2) return [];
 
+  var schedIdc = idCol_(sheet, false);
+  var missing = data.slice(1).some(function(r) {
+    return (schedIdc < 0 || !String(r[schedIdc] || '').trim()) &&
+      r.slice(0, 6).some(function(v) { return String(v).trim() !== ''; });
+  });
+  if (missing) {
+    ensureScheduleIds_(sheet);
+    schedIdc = idCol_(sheet, false);
+    data = sheet.getDataRange().getValues();
+  }
+
   var result = [];
   for (var i = 1; i < data.length; i++) {
     var group = data[i][0] || 'A';
     if (!groupParam || groupParam === 'ALL' || group === groupParam) {
       result.push({
         rowIdx: i + 1,
+        matchId: String(data[i][schedIdc] || '').trim(),
         group: group,
         date: data[i][1] ? (data[i][1] instanceof Date ? Utilities.formatDate(data[i][1], tz_(), "yyyy-MM-dd") : String(data[i][1])) : '',
         match1: data[i][2] || '',
@@ -80,28 +170,29 @@ function getSchedule(grade, groupParam) {
   // 경기별 결과(점수) 붙이기: 같은 날짜라도 팀 이름으로 구분
   var resSheet = ss.getSheetByName(grade + "학년_경기결과");
   var resData = resSheet ? resSheet.getDataRange().getValues() : [];
+  var resIdc = resSheet ? idCol_(resSheet, false) : -1;
   var s1 = String(grade) === '2' ? '얼티미트' : '풋살';
   var s2 = String(grade) === '2' ? '빅발리볼' : '넷볼';
   result.forEach(function(row) {
-    row.result1 = findScore_(resData, row.group, row.date, s1, row.match1);
-    row.result2 = findScore_(resData, row.group, row.date, s2, row.match2);
+    row.matchId1 = row.matchId ? row.matchId + '-1' : '';
+    row.matchId2 = row.matchId ? row.matchId + '-2' : '';
+    row.result1 = findScore_(resData, resIdc, row.group, row.date, s1, row.match1, row.matchId1);
+    row.result2 = findScore_(resData, resIdc, row.group, row.date, s2, row.match2, row.matchId2);
   });
   return result;
 }
 
-function findScore_(resData, group, date, sport, matchStr) {
-  var teams = String(matchStr || '').split('vs').map(function(t) { return t.trim(); });
-  if (!date || teams.length < 2 || !teams[0] || !teams[1]) return null;
-  for (var i = 1; i < resData.length; i++) {
-    if (isSameMatch_(resData[i], group, date, sport, teams[0], teams[1]) && hasScore_(resData[i])) {
-      var swapped = String(resData[i][3]).trim() !== teams[0];
-      return {
-        scoreA: swapped ? resData[i][6] : resData[i][5],
-        scoreB: swapped ? resData[i][5] : resData[i][6]
-      };
-    }
-  }
-  return null;
+function findScore_(resData, idc, group, date, sport, matchStr, matchId) {
+  var teams = String(matchStr || '').split(/vs/i).map(function(t) { return t.trim(); });
+  if (teams.length < 2 || !teams[0] || !teams[1]) return null;
+  if (!date && !matchId) return null;
+  var i = findMatchRow_(resData, idc, group, date, sport, teams[0], teams[1], matchId);
+  if (i < 0 || !hasScore_(resData[i])) return null;
+  var swapped = String(resData[i][3]).trim() !== teams[0];
+  return {
+    scoreA: swapped ? resData[i][6] : resData[i][5],
+    scoreB: swapped ? resData[i][5] : resData[i][6]
+  };
 }
 
 function hasScore_(row) {
@@ -221,24 +312,22 @@ function saveClassRoster(grade, classNum, sport, rosterData) {
 }
 
 // 5. 경기 결과 상세 조회 (teamA, teamB를 주면 같은 날짜의 다른 경기와 구분)
-function getMatchResultDetails(grade, group, date, sport, teamA, teamB) {
+function getMatchResultDetails(grade, group, date, sport, teamA, teamB, matchId) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(grade + "학년_경기결과");
-  if (!sheet) return null;
+  if (!sheet || sheet.getLastRow() === 0) return null;
 
   var data = sheet.getDataRange().getValues();
-  for (var i = 1; i < data.length; i++) {
-    if (isSameMatch_(data[i], group, date, sport, teamA, teamB)) {
-      var rowDate = normDate_(data[i][1]);
-      return {
-        group: data[i][0], date: rowDate, sport: data[i][2],
-        teamA: data[i][3], teamB: data[i][4], scoreA: data[i][5], scoreB: data[i][6],
-        teamA_warnings: data[i][7], teamB_warnings: data[i][8],
-        playerDetails: data[i][9] ? JSON.parse(data[i][9]) : []
-      };
-    }
-  }
-  return null;
+  var i = findMatchRow_(data, idCol_(sheet, false), group, date, sport, teamA, teamB, matchId);
+  if (i < 0) return null;
+  var details = [];
+  try { details = data[i][9] ? JSON.parse(data[i][9]) : []; } catch (e) { details = []; }
+  return {
+    group: data[i][0], date: normDate_(data[i][1]), sport: data[i][2],
+    teamA: data[i][3], teamB: data[i][4], scoreA: data[i][5], scoreB: data[i][6],
+    teamA_warnings: data[i][7], teamB_warnings: data[i][8],
+    playerDetails: details
+  };
 }
 
 // 출전 체크 전용 시트(학년_출전명단) 저장
@@ -252,22 +341,20 @@ function saveMatchAttendance(grade, matchData) {
       resSheet.appendRow(["조", "일시", "종목", "A팀", "B팀", "A팀점수", "B팀점수", "A팀경고수", "B팀경고수", "상세선수출석및카드기록"]);
     }
 
+    var matchId = String(matchData.matchId || '').trim();
+    var resIdc = idCol_(resSheet, !!matchId);
     var resData = resSheet.getDataRange().getValues();
-    var existingRow = -1;
     // 출전명단만 저장한 경기는 점수를 비워 둬서 순위표에 0:0 무승부로 잡히지 않게 함
     var currentScoreA = '', currentScoreB = '', currentWarnA = '', currentWarnB = '';
 
-    for (var i = 1; i < resData.length; i++) {
-      if (isSameMatch_(resData[i], matchData.group, matchData.date, matchData.sport, matchData.teamA, matchData.teamB)) {
-        existingRow = i + 1;
-        // 팀 순서가 반대로 저장돼 있으면 점수/경고도 맞춰서 뒤집기
-        var swapped = String(resData[i][3]).trim() !== String(matchData.teamA).trim();
-        currentScoreA = swapped ? resData[i][6] : resData[i][5];
-        currentScoreB = swapped ? resData[i][5] : resData[i][6];
-        currentWarnA = swapped ? resData[i][8] : resData[i][7];
-        currentWarnB = swapped ? resData[i][7] : resData[i][8];
-        break;
-      }
+    var i = findMatchRow_(resData, resIdc, matchData.group, matchData.date, matchData.sport, matchData.teamA, matchData.teamB, matchId);
+    if (i > -1) {
+      // 팀 순서가 반대로 저장돼 있으면 점수/경고도 맞춰서 뒤집기
+      var swapped = String(resData[i][3]).trim() !== String(matchData.teamA).trim();
+      currentScoreA = swapped ? resData[i][6] : resData[i][5];
+      currentScoreB = swapped ? resData[i][5] : resData[i][6];
+      currentWarnA = swapped ? resData[i][8] : resData[i][7];
+      currentWarnB = swapped ? resData[i][7] : resData[i][8];
     }
 
     var resRowValues = [
@@ -275,12 +362,7 @@ function saveMatchAttendance(grade, matchData) {
       currentScoreA, currentScoreB, currentWarnA, currentWarnB,
       JSON.stringify(matchData.playerDetails)
     ];
-
-    if (existingRow > -1) {
-      resSheet.getRange(existingRow, 1, 1, resRowValues.length).setValues([resRowValues]);
-    } else {
-      resSheet.appendRow(resRowValues);
-    }
+    writeRow_(resSheet, i, buildRow_(i > -1 ? resData[i] : null, resRowValues, resIdc, matchId));
 
     // 2) 출전 명단 시트
     var attSheetName = grade + "학년_출전명단";
@@ -325,15 +407,9 @@ function saveMatchAttendance(grade, matchData) {
 
     var attendedSummary = groupSummaries.length > 0 ? groupSummaries.join(" / ") : "출전 선수 없음";
 
+    var attIdc = idCol_(attSheet, !!matchId);
     var attData = attSheet.getDataRange().getValues();
-    var existingAttRow = -1;
-
-    for (var j = 1; j < attData.length; j++) {
-      if (isSameMatch_(attData[j], matchData.group, matchData.date, matchData.sport, matchData.teamA, matchData.teamB)) {
-        existingAttRow = j + 1;
-        break;
-      }
-    }
+    var j = findMatchRow_(attData, attIdc, matchData.group, matchData.date, matchData.sport, matchData.teamA, matchData.teamB, matchId);
 
     var attRowValues = [
       matchData.group,
@@ -344,11 +420,7 @@ function saveMatchAttendance(grade, matchData) {
       attendedSummary
     ];
 
-    if (existingAttRow > -1) {
-      attSheet.getRange(existingAttRow, 1, 1, attRowValues.length).setValues([attRowValues]);
-    } else {
-      attSheet.appendRow(attRowValues);
-    }
+    writeRow_(attSheet, j, buildRow_(j > -1 ? attData[j] : null, attRowValues, attIdc, matchId));
 
     return { success: true, message: "출전 명단이 구글 시트에 성공적으로 입력되었습니다!" };
   } catch(e) {
@@ -372,17 +444,11 @@ function saveDetailedMatchResult(grade, matchData) {
     var teamAVal = String(matchData.teamA || '1반').trim();
     var teamBVal = String(matchData.teamB || '2반').trim();
 
+    var matchId = String(matchData.matchId || '').trim();
+    var idc = idCol_(sheet, !!matchId);
     var data = sheet.getDataRange().getValues();
-    var existingRow = -1;
-    var currentPlayerDetails = "[]";
-
-    for (var i = 1; i < data.length; i++) {
-      if (isSameMatch_(data[i], groupVal, dateVal, sportVal, teamAVal, teamBVal)) {
-        existingRow = i + 1;
-        currentPlayerDetails = data[i][9] || "[]";
-        break;
-      }
-    }
+    var i = findMatchRow_(data, idc, groupVal, dateVal, sportVal, teamAVal, teamBVal, matchId);
+    var currentPlayerDetails = i > -1 ? (data[i][9] || "[]") : "[]";
 
     var rowValues = [
       groupVal,
@@ -396,12 +462,7 @@ function saveDetailedMatchResult(grade, matchData) {
       parseInt(matchData.teamB_warnings) || 0,
       matchData.playerDetails ? JSON.stringify(matchData.playerDetails) : currentPlayerDetails
     ];
-
-    if (existingRow > -1) {
-      sheet.getRange(existingRow, 1, 1, rowValues.length).setValues([rowValues]);
-    } else {
-      sheet.appendRow(rowValues);
-    }
+    writeRow_(sheet, i, buildRow_(i > -1 ? data[i] : null, rowValues, idc, matchId));
 
     updateStandings(grade);
     return { success: true, message: "경기 결과가 정상 저장되었습니다!" };
@@ -410,18 +471,22 @@ function saveDetailedMatchResult(grade, matchData) {
   }
 }
 
-function resetMatchResult(grade, group, date, sport, teamA, teamB) {
+function resetMatchResult(grade, group, date, sport, teamA, teamB, matchId) {
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName(grade + "학년_경기결과");
     if (!sheet) return { success: false, message: "기록이 없습니다." };
 
     var data = sheet.getDataRange().getValues();
-    for (var i = data.length - 1; i >= 1; i--) {
-      if (isSameMatch_(data[i], group, date, sport, teamA, teamB)) {
-        sheet.deleteRow(i + 1);
-        break;
-      }
+    var i = findMatchRow_(data, idCol_(sheet, false), group, date, sport, teamA, teamB, matchId);
+    if (i > -1) sheet.deleteRow(i + 1);
+
+    // 출전명단 시트의 같은 경기 기록도 함께 지움
+    var attSheet = ss.getSheetByName(grade + "학년_출전명단");
+    if (attSheet && attSheet.getLastRow() > 0) {
+      var attData = attSheet.getDataRange().getValues();
+      var j = findMatchRow_(attData, idCol_(attSheet, false), group, date, sport, teamA, teamB, matchId);
+      if (j > -1) attSheet.deleteRow(j + 1);
     }
 
     updateStandings(grade);
@@ -790,7 +855,7 @@ var API_ROUTES_ = {
   getStandingsData:          [false, function(p) { return getStandingsData(p.grade, p.group); }],
   getRefereeSchedule:        [false, function(p) { return getRefereeSchedule(p.grade); }],
   getClassRoster:            [false, function(p) { return getClassRoster(p.grade, p.classNum); }],
-  getMatchResultDetails:     [false, function(p) { return getMatchResultDetails(p.grade, p.group, p.date, p.sport, p.teamA, p.teamB); }],
+  getMatchResultDetails:     [false, function(p) { return getMatchResultDetails(p.grade, p.group, p.date, p.sport, p.teamA, p.teamB, p.matchId); }],
   verifyTeacher:             [true,  function(p) { return { success: true, message: "인증되었습니다." }; }],
   uploadRefereeScheduleFile: [true,  function(p) { return uploadRefereeScheduleFile(p.fileData); }],
   saveRefereeScheduleRow:    [true,  function(p) { return saveRefereeScheduleRow(p.rowIdx, p.rowData); }],
@@ -798,7 +863,7 @@ var API_ROUTES_ = {
   saveClassRoster:           [true,  function(p) { return saveClassRoster(p.grade, p.classNum, p.sport, p.rosterData); }],
   saveDetailedMatchResult:   [true,  function(p) { return saveDetailedMatchResult(p.grade, p.matchData); }],
   saveMatchAttendance:       [true,  function(p) { return saveMatchAttendance(p.grade, p.matchData); }],
-  resetMatchResult:          [true,  function(p) { return resetMatchResult(p.grade, p.group, p.date, p.sport, p.teamA, p.teamB); }],
+  resetMatchResult:          [true,  function(p) { return resetMatchResult(p.grade, p.group, p.date, p.sport, p.teamA, p.teamB, p.matchId); }],
   updateMatchDate:           [true,  function(p) { return updateMatchDate(p.grade, p.rowIdx, p.newDate); }],
   deleteScheduleRow:         [true,  function(p) { return deleteScheduleRow(p.grade, p.rowIdx); }],
   uploadScheduleFile:        [true,  function(p) { return uploadScheduleFile(p.grade, p.group, p.fileData); }],
