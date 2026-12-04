@@ -801,7 +801,8 @@ var API_ROUTES_ = {
   resetMatchResult:          [true,  function(p) { return resetMatchResult(p.grade, p.group, p.date, p.sport, p.teamA, p.teamB); }],
   updateMatchDate:           [true,  function(p) { return updateMatchDate(p.grade, p.rowIdx, p.newDate); }],
   deleteScheduleRow:         [true,  function(p) { return deleteScheduleRow(p.grade, p.rowIdx); }],
-  uploadScheduleFile:        [true,  function(p) { return uploadScheduleFile(p.grade, p.group, p.fileData); }]
+  uploadScheduleFile:        [true,  function(p) { return uploadScheduleFile(p.grade, p.group, p.fileData); }],
+  importAllData:             [true,  function(p) { return importAllData(p.payload); }]
 };
 
 function handleApiRequest_(params, isPost) {
@@ -882,4 +883,74 @@ function getStandingsData(grade, group) {
   sports.forEach(function(s) { out[s] = rank(bySport[s]); });
   if (sports.length > 0) out['종합'] = rank(total);
   return out;
+}
+
+// ============================================================
+// ★ 예전 서버 데이터 한 번에 옮기기 (migrate.html 에서 호출) ★
+// 일정·결과·출전명단·선수명단·심판일정 시트를 받은 데이터로 새로 채웁니다.
+// ============================================================
+function attendanceSummary_(playerDetails) {
+  var map = {}, order = [];
+  (playerDetails || []).forEach(function(p) {
+    if (!p.isAttended) return;
+    var key = "[" + p.team + " " + p.subTeam + "]";
+    if (!map[key]) { map[key] = []; order.push(key); }
+    var cardTag = p.card === 'yellow' ? ' 🟨경고' : (p.card === 'red' ? ' 🟥퇴장' : '');
+    var num = String(p.num || '').replace(/[^0-9]/g, '');
+    var name = String(p.name || '').trim();
+    var str = (name && name !== num && name !== num + "번")
+      ? (num ? num + "." : "") + name + cardTag
+      : (num ? num + "번" : name) + cardTag;
+    map[key].push(str);
+  });
+  var parts = order.map(function(k) { return k + " " + map[k].join(", "); });
+  return parts.length > 0 ? parts.join(" / ") : "출전 선수 없음";
+}
+
+function writeSheet_(name, header, rows) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(name) || ss.insertSheet(name);
+  sheet.clearContents();
+  var all = [header].concat(rows.map(function(r) {
+    var out = r.slice(0, header.length);
+    while (out.length < header.length) out.push('');
+    return out.map(function(v) { return v === null || v === undefined ? '' : v; });
+  }));
+  sheet.getRange(1, 1, all.length, header.length).setValues(all);
+}
+
+function importAllData(payload) {
+  if (typeof payload === 'string') payload = JSON.parse(payload);
+  if (!payload) return { success: false, message: "옮길 데이터가 없습니다." };
+  var counts = [];
+  ['2', '3'].forEach(function(g) {
+    var s1 = g === '2' ? '얼티미트' : '풋살';
+    var s2 = g === '2' ? '빅발리볼' : '넷볼';
+    var sched = (payload.schedules && payload.schedules[g]) || [];
+    writeSheet_(g + "학년_경기일정", ["조", "일자", s1, s2, "장소", "비고"],
+      sched.map(function(r) { return [r.group, r.date, r.match1, r.match2, r.location, r.note]; }));
+
+    var results = (payload.results && payload.results[g]) || [];
+    writeSheet_(g + "학년_경기결과", ["조", "일시", "종목", "A팀", "B팀", "A팀점수", "B팀점수", "A팀경고수", "B팀경고수", "상세선수출석및카드기록"],
+      results.map(function(r) {
+        return [r.group, r.date, r.sport, r.teamA, r.teamB, r.scoreA, r.scoreB, r.teamA_warnings, r.teamB_warnings,
+          JSON.stringify(r.playerDetails || [])];
+      }));
+    writeSheet_(g + "학년_출전명단", ["조", "일시", "종목", "A팀(반)", "B팀(반)", "출전 명단"],
+      results.filter(function(r) { return r.playerDetails && r.playerDetails.length; }).map(function(r) {
+        return [r.group, r.date, r.sport, r.teamA, r.teamB, attendanceSummary_(r.playerDetails)];
+      }));
+
+    var roster = (payload.rosters && payload.rosters[g]) || [];
+    writeSheet_(g + "학년_선수명단", ["학년", "반", "번호", "이름", "종목"],
+      roster.map(function(r) { return [g, r.classNum, r.num, r.name, r.sport]; }));
+
+    updateStandings(g);
+    counts.push(g + "학년: 일정 " + sched.length + "개, 결과 " + results.length + "개, 선수 " + roster.length + "명");
+  });
+  var referee = payload.referee || [];
+  writeSheet_("심판일정", ["학년", "일자", "시간", "종목", "대진", "심판", "장소", "비고"],
+    referee.map(function(r) { return [r.grade, r.date, r.time, r.sport, r.match, r.referee, r.location, r.note]; }));
+  counts.push("심판 일정 " + referee.length + "개");
+  return { success: true, message: "데이터 옮기기 완료!\n" + counts.join("\n") };
 }
