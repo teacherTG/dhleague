@@ -1,3 +1,6 @@
+// ★ 교사 편집 모드 비밀번호 ★
+var TEACHER_PASSWORD = '여기에_비밀번호';
+
 function doGet(e) {
   // GitHub 화면(https://teachertg.github.io/dhleague/)에서 오는 데이터 요청
   if (e && e.parameter && e.parameter.action) {
@@ -773,8 +776,8 @@ function doPost(e) {
 
 // ============================================================
 // ★ GitHub 화면(https://teachertg.github.io/dhleague/) 연동용 API ★
-// 교사 비밀번호는 코드에 적지 않고 [프로젝트 설정 → 스크립트 속성]에
-// 이름 TEACHER_PASSWORD 로 저장합니다. (GitHub에 코드가 공개되어 있기 때문)
+// 교사 비밀번호는 맨 위 TEACHER_PASSWORD 값을 사용합니다.
+// (GitHub에 올라가는 이 파일에는 실제 비밀번호를 적지 않습니다)
 // ============================================================
 var API_ROUTES_ = {
   // 요청 이름: [교사 비밀번호 필요 여부, 실행할 함수]
@@ -804,8 +807,8 @@ function handleApiRequest_(params, isPost) {
     var lock = null;
     if (route[0]) {
       if (!isPost) throw new Error("잘못된 요청 방식입니다.");
-      var saved = PropertiesService.getScriptProperties().getProperty('TEACHER_PASSWORD');
-      if (!saved) throw new Error("Apps Script [프로젝트 설정 → 스크립트 속성]에 TEACHER_PASSWORD를 먼저 저장해 주세요.");
+      var saved = PropertiesService.getScriptProperties().getProperty('TEACHER_PASSWORD') || TEACHER_PASSWORD;
+      if (!saved || saved === '여기에_비밀번호') throw new Error("Code.gs 맨 위 TEACHER_PASSWORD에 교사 비밀번호를 먼저 적어 주세요.");
       if (String(params.password || '') !== String(saved)) throw new Error("교사 비밀번호가 올바르지 않습니다.");
       lock = LockService.getScriptLock();
       lock.waitLock(30000);
